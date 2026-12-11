@@ -14,15 +14,26 @@ export const Navbar: React.FC = () => {
   return (
     <nav className="navbar">
       <div className="navbar-inner">
-        <Link to="/" className="brand">
+        <Link to="/properties" className="brand">
           Sakan
         </Link>
 
         <div className="nav-links">
+          <Link to="/properties">Properties</Link>
+
           {isAuthenticated && user ? (
             <>
+              {user.role === "Tenant" && <Link to="/my-viewings">My Viewings</Link>}
+              {user.role === "Landlord" && (
+                <Link to="/landlord/properties">My Properties</Link>
+              )}
+              {user.role === "Admin" && (
+                <>
+                  <Link to="/admin/properties">Manage Properties</Link>
+                  <Link to="/admin/users">Manage Users</Link>
+                </>
+              )}
               <Link to="/profile">My Profile</Link>
-              {user.role === "Admin" && <Link to="/admin/users">Manage Users</Link>}
               <span className={`role-badge role-${user.role.toLowerCase()}`}>
                 {user.role}
               </span>

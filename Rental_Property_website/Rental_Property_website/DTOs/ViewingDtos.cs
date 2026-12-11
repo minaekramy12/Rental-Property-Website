@@ -1,0 +1,46 @@
+﻿using System.ComponentModel.DataAnnotations;
+namespace Rental_Property_website.DTOs
+{
+    public class CreateViewingDto
+    {
+        [Required]
+        public int PropertyId { get; set; }
+
+        [Required]
+        public DateOnly ViewingDate { get; set; }
+
+        // يقبل "14:30" أو "14:30:00"
+        [Required]
+        public string ViewingTime { get; set; } = string.Empty;
+
+        [MaxLength(500)]
+        public string? FeedbackNotes { get; set; }
+    }
+
+    public class UpdateViewingStatusDto
+    {
+        [Required]
+        public string Status { get; set; } = string.Empty;
+
+        [MaxLength(500)]
+        public string? FeedbackNotes { get; set; }
+    }
+
+    public class ViewingResponseDto
+    {
+        public int TenantId { get; set; }
+        public string TenantName { get; set; } = string.Empty;
+        public string? TenantPhone { get; set; }
+        public int PropertyId { get; set; }
+        public string PropertyAddress { get; set; } = string.Empty;
+        public string PropertyDistrict { get; set; } = string.Empty;
+        public decimal PropertyPrice { get; set; }
+        public int LandlordId { get; set; }
+        public string LandlordName { get; set; } = string.Empty;
+        public string? LandlordPhone { get; set; }
+        public DateOnly ViewingDate { get; set; }
+        public string ViewingTime { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public string? FeedbackNotes { get; set; }
+    }
+}
