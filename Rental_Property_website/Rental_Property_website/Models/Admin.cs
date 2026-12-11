@@ -1,0 +1,17 @@
+﻿using System;
+using System.Collections.Generic;
+
+namespace Rental_Property_website.Models;
+
+public partial class Admin
+{
+    public int UserId { get; set; }
+
+    public virtual ICollection<Complaint> Complaints { get; set; } = new List<Complaint>();
+
+    public virtual ICollection<RentalProperty> RentalProperties { get; set; } = new List<RentalProperty>();
+
+    public virtual ICollection<ServicePackage> ServicePackages { get; set; } = new List<ServicePackage>();
+
+    public virtual User User { get; set; } = null!;
+}
