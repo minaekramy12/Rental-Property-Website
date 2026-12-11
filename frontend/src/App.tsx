@@ -6,11 +6,16 @@ import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
+
 import { PropertiesPage } from "./pages/PropertiesPage";
 import { PropertyDetailsPage } from "./pages/PropertyDetailsPage";
 import { LandlordPropertiesPage } from "./pages/LandlordPropertiesPage";
 import { TenantViewingsPage } from "./pages/TenantViewingsPage";
 import { AdminPropertiesPage } from "./pages/AdminPropertiesPage";
+
+import { ApplicationsPage } from "./pages/ApplicationsPage";
+import { LeasesPage } from "./pages/LeasesPage";
+
 import "./styles.css";
 
 export default function App() {
@@ -57,6 +62,30 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ProfilePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/applications"
+            element={
+              <ProtectedRoute allowedRoles={["Tenant", "Landlord"]}>
+                <ApplicationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leases"
+            element={
+              <ProtectedRoute allowedRoles={["Tenant", "Landlord"]}>
+                <LeasesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leases/:leaseId"
+            element={
+              <ProtectedRoute allowedRoles={["Tenant", "Landlord"]}>
+                <LeasesPage />
               </ProtectedRoute>
             }
           />

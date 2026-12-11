@@ -4,6 +4,7 @@ import { usersApi } from "../api/users";
 import { useAuth } from "../context/AuthContext";
 import { PasswordInput } from "../components/PasswordInput";
 import type { UserProfile } from "../types/user";
+import { ApplyNowBanner } from "../components/ApplyNowBanner";
 
 export const ProfilePage: React.FC = () => {
   const { id } = useParams();
@@ -122,6 +123,8 @@ export const ProfilePage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {isOwnProfile && <ApplyNowBanner />}
 
       <div className="grid-two">
         {isOwnProfile && (
