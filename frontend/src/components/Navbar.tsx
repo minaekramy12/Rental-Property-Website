@@ -22,6 +22,12 @@ export const Navbar: React.FC = () => {
           {isAuthenticated && user ? (
             <>
               <Link to="/profile">My Profile</Link>
+              {(user.role === "Tenant" || user.role === "Landlord") && (
+                <>
+                  <Link to="/applications">Applications</Link>
+                  <Link to="/leases">Leases</Link>
+                </>
+              )}
               {user.role === "Admin" && <Link to="/admin/users">Manage Users</Link>}
               <span className={`role-badge role-${user.role.toLowerCase()}`}>
                 {user.role}
