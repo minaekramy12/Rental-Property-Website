@@ -10,12 +10,27 @@ import type {
   RentalApplicationItem,
 } from "../types/rental";
 
+export interface UpdateLeasePayload {
+  startDate?: string | null;
+  endDate: string;
+  securityDeposit: number;
+  termsAndConditions?: string | null;
+}
+
 export function extractErrorMessage(err: unknown, fallback = "Something went wrong."): string {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { message?: string; title?: string } | string | undefined;
+    const data = err.response?.data as
+      | { message?: string; title?: string; errors?: Record<string, string[]> }
+      | string
+      | undefined;
     if (typeof data === "string" && data.trim()) return data;
     if (data && typeof data === "object") {
-      return data.message || data.title || err.message;
+      if (data.message) return data.message;
+      if (data.errors) {
+        const firstValidationError = Object.values(data.errors).flat().find(Boolean);
+        if (firstValidationError) return firstValidationError;
+      }
+      return data.title || err.message;
     }
     return err.message;
   }
@@ -60,6 +75,22 @@ export const rentalsApi = {
     return res.data;
   },
 
+  cancelApplication: async (applicationId: number, userName: string, notes?: string) => {
+    const params: Record<string, string> = { userName };
+    if (notes && notes.trim()) {
+      params.notes = notes.trim();
+    }
+    const res = await apiClient.put(`/Applications/${applicationId}/cancel`, null, {
+      params,
+    });
+    return res.data;
+  },
+
+  getAllLeases: async (): Promise<LeaseSummary[]> => {
+    const res = await apiClient.get<LeaseSummary[]>("/Leases/all");
+    return res.data;
+  },
+
   getUserLeases: async (userName: string): Promise<LeaseSummary[]> => {
     const res = await apiClient.get<LeaseSummary[]>(
       `/Leases/user/${encodeURIComponent(userName)}`
@@ -72,6 +103,19 @@ export const rentalsApi = {
     return res.data;
   },
 
+  updateLease: async (leaseId: number, payload: UpdateLeasePayload) => {
+    const res = await apiClient.put<{
+      message: string;
+      leaseId: number;
+      startDate: string;
+      endDate: string;
+      securityDeposit: number;
+      termsAndConditions: string | null;
+      status: string;
+    }>(`/Leases/${leaseId}`, payload);
+    return res.data;
+  },
+
   addOccupant: async (leaseId: number, payload: AddOccupantPayload) => {
     const res = await apiClient.post(`/Leases/${leaseId}/occupants`, payload);
     return res.data;
@@ -79,6 +123,18 @@ export const rentalsApi = {
 
   removeOccupant: async (leaseId: number, occupantNo: number, userName: string) => {
     const res = await apiClient.delete(`/Leases/${leaseId}/occupants/${occupantNo}`, {
+      params: { userName },
+    });
+    return res.data;
+  },
+
+  terminateLease: async (leaseId: number, userName: string) => {
+    const res = await apiClient.put<{
+      message: string;
+      leaseId: number;
+      status: string;
+      propertyStatus: string;
+    }>(`/Leases/${leaseId}/terminate`, null, {
       params: { userName },
     });
     return res.data;

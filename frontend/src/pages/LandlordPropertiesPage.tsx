@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { amenitiesApi, propertiesApi } from "../api/properties";
 import { viewingsApi } from "../api/viewings";
+import { ApplicationsPanel } from "../components/ApplicationsPanel";
 import type {
     Amenity,
     PropertyItem,
@@ -9,6 +10,8 @@ import type {
     PropertyViewing,
     ViewingStatus,
 } from "../types/property";
+
+type LandlordTab = "properties" | "viewings" | "applications";
 
 function getStatusClass(status: string) {
     return `status-badge status-${status.toLowerCase().replace(/\s+/g, "-")}`;
@@ -28,7 +31,10 @@ const emptyForm = {
 };
 
 export const LandlordPropertiesPage: React.FC = () => {
-    const [activeTab, setActiveTab] = useState<"properties" | "viewings">("properties");
+    const [searchParams, setSearchParams] = useSearchParams();
+    const tabParam = searchParams.get("tab");
+    const activeTab: LandlordTab =
+        tabParam === "viewings" || tabParam === "applications" ? tabParam : "properties";
 
     // Properties state
     const [properties, setProperties] = useState<PropertyItem[]>([]);
@@ -49,6 +55,16 @@ export const LandlordPropertiesPage: React.FC = () => {
     const [editingViewingKey, setEditingViewingKey] = useState<string | null>(null);
     const [viewingEditStatus, setViewingEditStatus] = useState<ViewingStatus>("Completed");
     const [viewingEditNotes, setViewingEditNotes] = useState("");
+
+    const setActiveTab = (tab: LandlordTab) => {
+        setError("");
+        setSuccess("");
+        if (tab === "properties") {
+            setSearchParams({});
+        } else {
+            setSearchParams({ tab });
+        }
+    };
 
     const fetchProperties = async () => {
         setLoadingProps(true);
@@ -78,8 +94,16 @@ export const LandlordPropertiesPage: React.FC = () => {
 
     useEffect(() => {
         amenitiesApi.getAll().then(setAmenities).catch(() => { });
-        fetchProperties();
+        if (activeTab !== "properties") {
+            fetchProperties();
+        }
     }, []);
+
+    useEffect(() => {
+        if (activeTab === "properties") {
+            fetchProperties();
+        }
+    }, [activeTab]);
 
     useEffect(() => {
         if (activeTab === "viewings") {
@@ -124,32 +148,82 @@ export const LandlordPropertiesPage: React.FC = () => {
         window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
+    const isEditingRented = editingProperty?.status === "Rented";
+    const isEditingInactive = editingProperty?.status === "Inactive";
+    const isMaxOccupantsLockedUnlimited = isEditingRented && editingProperty?.maxOccupants == null;
+    const minAllowedMaxOccupants =
+        isEditingRented && editingProperty?.maxOccupants != null
+            ? editingProperty.maxOccupants
+            : 1;
+    const canChangeStatus =
+        editingProperty &&
+        editingProperty.status !== "Pending Approval" &&
+        editingProperty.status !== "Rented";
+
     const handleSaveProperty = async (e: React.FormEvent) => {
         e.preventDefault();
-        setSaving(true);
         setError("");
         setSuccess("");
+
+        const parsedMaxOccupants = form.maxOccupants ? Number(form.maxOccupants) : null;
+
+        if (isEditingRented && editingProperty) {
+            if (editingProperty.maxOccupants == null && parsedMaxOccupants != null) {
+                setError("Cannot add a Max Occupants limit while this property is rented.");
+                return;
+            }
+            if (
+                editingProperty.maxOccupants != null &&
+                parsedMaxOccupants != null &&
+                parsedMaxOccupants < editingProperty.maxOccupants
+            ) {
+                setError(
+                    `Cannot lower Max Occupants below ${editingProperty.maxOccupants} while this property is rented.`
+                );
+                return;
+            }
+        }
+
+        setSaving(true);
         try {
-            const basePayload = {
-                address: form.address,
-                district: form.district,
-                roomsCount: Number(form.roomsCount),
-                bathroomsCount: Number(form.bathroomsCount),
-                size: Number(form.size),
-                price: Number(form.price),
-                maxOccupants: form.maxOccupants ? Number(form.maxOccupants) : null,
-                description: form.description.trim() || null,
-                amenityIds: form.amenityIds,
-            };
+            const basePayload =
+                isEditingRented && editingProperty
+                    ? {
+                          address: editingProperty.address,
+                          district: editingProperty.district,
+                          roomsCount: editingProperty.roomsCount,
+                          bathroomsCount: editingProperty.bathroomsCount,
+                          size: editingProperty.size,
+                          price: editingProperty.price,
+                          maxOccupants: isMaxOccupantsLockedUnlimited ? null : parsedMaxOccupants,
+                          description: form.description.trim() || null,
+                          amenityIds: form.amenityIds,
+                      }
+                    : {
+                          address: form.address,
+                          district: form.district,
+                          roomsCount: Number(form.roomsCount),
+                          bathroomsCount: Number(form.bathroomsCount),
+                          size: Number(form.size),
+                          price: Number(form.price),
+                          maxOccupants: parsedMaxOccupants,
+                          description: form.description.trim() || null,
+                          amenityIds: form.amenityIds,
+                      };
 
             if (editingProperty) {
-                const canEditStatus =
-                    editingProperty.status !== "Pending Approval" && editingProperty.status !== "Rented";
+                const isResubmitting =
+                    editingProperty.status === "Inactive" && form.status === "Pending Approval";
+
                 await propertiesApi.update(editingProperty.propertyId, {
                     ...basePayload,
-                    status: canEditStatus ? form.status : undefined,
+                    status: canChangeStatus ? form.status : undefined,
                 });
-                setSuccess("Property updated successfully.");
+                setSuccess(
+                    isResubmitting
+                        ? "Property updated and resubmitted for Admin approval."
+                        : "Property updated successfully."
+                );
             } else {
                 await propertiesApi.create(basePayload);
                 setSuccess("Property created and sent for Admin approval.");
@@ -206,17 +280,18 @@ export const LandlordPropertiesPage: React.FC = () => {
         }
     };
 
-    const canChangeStatus =
-        editingProperty &&
-        editingProperty.status !== "Pending Approval" &&
-        editingProperty.status !== "Rented";
+    const lockedFieldStyle: React.CSSProperties | undefined = isEditingRented
+        ? { opacity: 0.65, cursor: "not-allowed" }
+        : undefined;
 
     return (
         <div className="page-container">
             <div className="page-header">
                 <div>
                     <h2>Landlord Dashboard</h2>
-                    <p className="subtitle">Manage your listed properties and tenant viewing requests</p>
+                    <p className="subtitle">
+                        Manage your listed properties, viewing requests, and incoming rental applications
+                    </p>
                 </div>
                 {activeTab === "properties" && (
                     <button
@@ -241,10 +316,16 @@ export const LandlordPropertiesPage: React.FC = () => {
                 >
                     Viewing Requests
                 </button>
+                <button
+                    className={`tab-btn ${activeTab === "applications" ? "active" : ""}`}
+                    onClick={() => setActiveTab("applications")}
+                >
+                    Incoming Applications
+                </button>
             </div>
 
-            {error && <div className="alert alert-error">{error}</div>}
-            {success && <div className="alert alert-success">{success}</div>}
+            {activeTab !== "applications" && error && <div className="alert alert-error">{error}</div>}
+            {activeTab !== "applications" && success && <div className="alert alert-success">{success}</div>}
 
             {activeTab === "properties" && (
                 <>
@@ -253,12 +334,32 @@ export const LandlordPropertiesPage: React.FC = () => {
                             <h3 style={{ marginBottom: "1rem" }}>
                                 {editingProperty ? `Edit Property #${editingProperty.propertyId}` : "Add New Property"}
                             </h3>
+
+                            {isEditingRented && (
+                                <div
+                                    className="alert"
+                                    style={{
+                                        background: "var(--accent-soft-bg)",
+                                        color: "var(--accent-soft-text)",
+                                        border: "1px solid var(--accent-soft-border)",
+                                    }}
+                                >
+                                    This property is currently <strong>Rented</strong>. Core specs (address,
+                                    district, price, size, rooms, and bathrooms) are locked until the lease
+                                    ends. You can still update the description, amenities, or increase Max
+                                    Occupants.
+                                </div>
+                            )}
+
                             <form onSubmit={handleSaveProperty} className="form">
                                 <div className="form-row">
                                     <label>
                                         Address
                                         <input
                                             required
+                                            maxLength={255}
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             placeholder="15 Nile St, Unit 501, Maadi"
                                             value={form.address}
                                             onChange={(e) => setForm({ ...form, address: e.target.value })}
@@ -268,6 +369,9 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         District
                                         <input
                                             required
+                                            maxLength={100}
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             placeholder="Maadi"
                                             value={form.district}
                                             onChange={(e) => setForm({ ...form, district: e.target.value })}
@@ -281,8 +385,11 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         <input
                                             type="number"
                                             min={1}
+                                            max={100000000}
                                             step="0.01"
                                             required
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             value={form.price}
                                             onChange={(e) => setForm({ ...form, price: e.target.value })}
                                         />
@@ -292,8 +399,11 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         <input
                                             type="number"
                                             min={1}
+                                            max={100000}
                                             step="0.5"
                                             required
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             value={form.size}
                                             onChange={(e) => setForm({ ...form, size: e.target.value })}
                                         />
@@ -306,7 +416,10 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         <input
                                             type="number"
                                             min={1}
+                                            max={50}
                                             required
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             value={form.roomsCount}
                                             onChange={(e) => setForm({ ...form, roomsCount: e.target.value })}
                                         />
@@ -316,7 +429,10 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         <input
                                             type="number"
                                             min={1}
+                                            max={30}
                                             required
+                                            disabled={isEditingRented}
+                                            style={lockedFieldStyle}
                                             value={form.bathroomsCount}
                                             onChange={(e) => setForm({ ...form, bathroomsCount: e.target.value })}
                                         />
@@ -328,10 +444,25 @@ export const LandlordPropertiesPage: React.FC = () => {
                                         Max Occupants (Optional)
                                         <input
                                             type="number"
-                                            min={1}
+                                            min={minAllowedMaxOccupants}
+                                            max={100}
+                                            disabled={isMaxOccupantsLockedUnlimited}
+                                            style={
+                                                isMaxOccupantsLockedUnlimited
+                                                    ? { opacity: 0.65, cursor: "not-allowed" }
+                                                    : undefined
+                                            }
+                                            placeholder={
+                                                isMaxOccupantsLockedUnlimited ? "Unlimited (locked while rented)" : ""
+                                            }
                                             value={form.maxOccupants}
                                             onChange={(e) => setForm({ ...form, maxOccupants: e.target.value })}
                                         />
+                                        {isEditingRented && editingProperty?.maxOccupants != null && (
+                                            <span className="field-hint">
+                                                Minimum {editingProperty.maxOccupants} while rented (or clear for unlimited).
+                                            </span>
+                                        )}
                                     </label>
                                     {canChangeStatus && (
                                         <label>
@@ -340,9 +471,18 @@ export const LandlordPropertiesPage: React.FC = () => {
                                                 value={form.status}
                                                 onChange={(e) => setForm({ ...form, status: e.target.value as PropertyStatus })}
                                             >
-                                                <option value="Available">Available</option>
-                                                <option value="Under Maintenance">Under Maintenance</option>
-                                                <option value="Inactive">Inactive</option>
+                                                {isEditingInactive ? (
+                                                    <>
+                                                        <option value="Inactive">Inactive</option>
+                                                        <option value="Pending Approval">Resubmit for Admin Approval</option>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <option value="Available">Available</option>
+                                                        <option value="Under Maintenance">Under Maintenance</option>
+                                                        <option value="Inactive">Inactive</option>
+                                                    </>
+                                                )}
                                             </select>
                                         </label>
                                     )}
@@ -573,6 +713,8 @@ export const LandlordPropertiesPage: React.FC = () => {
                     )}
                 </div>
             )}
+
+            {activeTab === "applications" && <ApplicationsPanel />}
         </div>
     );
 };

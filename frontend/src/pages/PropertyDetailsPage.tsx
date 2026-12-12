@@ -1,22 +1,46 @@
 import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { propertiesApi } from "../api/properties";
+import { extractErrorMessage, getAuthUserName, rentalsApi } from "../api/rentals";
 import { viewingsApi } from "../api/viewings";
 import { useAuth } from "../context/AuthContext";
 import type { PropertyItem } from "../types/property";
+
+const MAX_MONEY = 100000000;
+
+function getLocalTodayStr(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+}
 
 function getStatusClass(status: string) {
     return `status-badge status-${status.toLowerCase().replace(/\s+/g, "-")}`;
 }
 
+const infoBoxStyle: React.CSSProperties = {
+    background: "var(--accent-soft-bg)",
+    color: "var(--accent-soft-text)",
+    border: "1px solid var(--accent-soft-border)",
+    marginBottom: 0,
+};
+
 export const PropertyDetailsPage: React.FC = () => {
     const { id } = useParams<{ id: string }>();
     const { user, isAuthenticated } = useAuth();
+
+    const detectedUserName = getAuthUserName(user);
+    const [userName, setUserName] = useState<string>(
+        detectedUserName || sessionStorage.getItem("module3_username") || ""
+    );
 
     const [property, setProperty] = useState<PropertyItem | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
+    // Viewing state
     const [viewingDate, setViewingDate] = useState("");
     const [viewingTime, setViewingTime] = useState("14:00");
     const [feedbackNotes, setFeedbackNotes] = useState("");
@@ -24,7 +48,20 @@ export const PropertyDetailsPage: React.FC = () => {
     const [bookingError, setBookingError] = useState("");
     const [bookingSuccess, setBookingSuccess] = useState("");
 
-    const todayStr = new Date().toISOString().split("T")[0];
+    // Rental application state
+    const [moveInDate, setMoveInDate] = useState("");
+    const [monthlyRent, setMonthlyRent] = useState("");
+    const [applying, setApplying] = useState(false);
+    const [applyError, setApplyError] = useState("");
+    const [applySuccess, setApplySuccess] = useState("");
+
+    const todayStr = getLocalTodayStr();
+
+    useEffect(() => {
+        if (detectedUserName) {
+            setUserName(detectedUserName);
+        }
+    }, [detectedUserName]);
 
     useEffect(() => {
         if (!id) return;
@@ -32,9 +69,12 @@ export const PropertyDetailsPage: React.FC = () => {
         setError("");
         propertiesApi
             .getById(Number(id))
-            .then(setProperty)
-            .catch((err: any) => {
-                setError(err?.response?.data?.message || "Failed to load property details.");
+            .then((data) => {
+                setProperty(data);
+                setMonthlyRent(String(data.price));
+            })
+            .catch((err) => {
+                setError(extractErrorMessage(err, "Failed to load property details."));
             })
             .finally(() => setLoading(false));
     }, [id]);
@@ -43,9 +83,15 @@ export const PropertyDetailsPage: React.FC = () => {
         e.preventDefault();
         if (!property) return;
 
-        setBooking(true);
         setBookingError("");
         setBookingSuccess("");
+
+        if (viewingDate && viewingDate < todayStr) {
+            setBookingError("Viewing date cannot be in the past.");
+            return;
+        }
+
+        setBooking(true);
         try {
             await viewingsApi.schedule({
                 propertyId: property.propertyId,
@@ -56,14 +102,53 @@ export const PropertyDetailsPage: React.FC = () => {
             setBookingSuccess("Viewing scheduled successfully! You can track it in My Viewings.");
             setViewingDate("");
             setFeedbackNotes("");
-        } catch (err: any) {
-            setBookingError(
-                err?.response?.data?.message ||
-                err?.response?.data?.title ||
-                "Failed to schedule viewing."
-            );
+        } catch (err) {
+            setBookingError(extractErrorMessage(err, "Failed to schedule viewing."));
         } finally {
             setBooking(false);
+        }
+    };
+
+    const handleApplyToRent = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!property) return;
+
+        setApplyError("");
+        setApplySuccess("");
+
+        if (!userName.trim()) {
+            setApplyError("Please enter your exact UserName first.");
+            return;
+        }
+
+        const numericRent = monthlyRent ? Number(monthlyRent) : property.price;
+        if (Number.isNaN(numericRent) || numericRent < 1 || numericRent > MAX_MONEY) {
+            setApplyError(`Monthly rent must be between 1 and ${MAX_MONEY.toLocaleString()} EGP.`);
+            return;
+        }
+
+        if (moveInDate && moveInDate < todayStr) {
+            setApplyError("Move-in date cannot be in the past.");
+            return;
+        }
+
+        setApplying(true);
+        try {
+            if (!detectedUserName) {
+                sessionStorage.setItem("module3_username", userName.trim());
+            }
+            await rentalsApi.createApplication({
+                userName: userName.trim(),
+                propertyId: property.propertyId,
+                moveInDate: moveInDate || null,
+                monthlyRent: numericRent,
+            });
+            setApplySuccess("Rental application submitted successfully!");
+            setMoveInDate("");
+        } catch (err) {
+            setApplyError(extractErrorMessage(err, "Failed to submit rental application."));
+        } finally {
+            setApplying(false);
         }
     };
 
@@ -126,7 +211,7 @@ export const PropertyDetailsPage: React.FC = () => {
                     <hr className="divider" />
 
                     <h3>Description</h3>
-                    <p style={{ marginTop: "0.4rem", color: "#475569" }}>
+                    <p className="subtitle" style={{ marginTop: "0.4rem" }}>
                         {property.description || "No description provided."}
                     </p>
 
@@ -170,76 +255,165 @@ export const PropertyDetailsPage: React.FC = () => {
                     </div>
                 </div>
 
-                <div className="card" style={{ alignSelf: "start" }}>
-                    <h3>Schedule a Property Viewing</h3>
-                    <p className="subtitle">Book an appointment to inspect this unit in person</p>
+                <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem", alignSelf: "start" }}>
+                    <div className="card">
+                        <h3>Apply to Rent This Property</h3>
+                        <p className="subtitle">Submit a formal rental application to the landlord</p>
 
-                    {!isAuthenticated ? (
-                        <div>
-                            <p style={{ marginBottom: "1rem", color: "#475569" }}>
-                                Please log in as a <strong>Tenant</strong> to schedule a viewing.
-                            </p>
-                            <Link to="/login" className="btn btn-primary full-width" style={{ display: "block", textAlign: "center" }}>
-                                Go to Login
-                            </Link>
-                        </div>
-                    ) : user?.role !== "Tenant" ? (
-                        <div className="alert" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
-                            Logged in as <strong>{user?.role}</strong>. Only Tenants can schedule property viewings.
-                        </div>
-                    ) : property.status !== "Available" ? (
-                        <div className="alert alert-error">
-                            This property is currently <strong>{property.status}</strong> and cannot be booked for viewing.
-                        </div>
-                    ) : (
-                        <form onSubmit={handleBookViewing} className="form">
-                            {bookingError && <div className="alert alert-error">{bookingError}</div>}
-                            {bookingSuccess && (
-                                <div className="alert alert-success">
-                                    {bookingSuccess}{" "}
-                                    <Link to="/my-viewings" style={{ fontWeight: 600 }}>
-                                        View My Appointments
-                                    </Link>
-                                </div>
-                            )}
+                        {!isAuthenticated ? (
+                            <div>
+                                <p className="subtitle" style={{ marginBottom: "1rem" }}>
+                                    Please log in as a <strong>Tenant</strong> to apply for this property.
+                                </p>
+                                <Link
+                                    to="/login"
+                                    className="btn btn-primary full-width"
+                                    style={{ display: "block", textAlign: "center" }}
+                                >
+                                    Go to Login
+                                </Link>
+                            </div>
+                        ) : user?.role !== "Tenant" ? (
+                            <div className="alert" style={infoBoxStyle}>
+                                Logged in as <strong>{user?.role}</strong>. Only Tenants can submit rental applications.
+                                {user?.role === "Landlord" && (
+                                    <div style={{ marginTop: "0.5rem" }}>
+                                        <Link to="/landlord/properties?tab=applications" style={{ fontWeight: 600 }}>
+                                            View Incoming Applications →
+                                        </Link>
+                                    </div>
+                                )}
+                            </div>
+                        ) : property.status !== "Available" ? (
+                            <div className="alert alert-error" style={{ marginBottom: 0 }}>
+                                This property is currently <strong>{property.status}</strong> and is not accepting rental applications.
+                            </div>
+                        ) : (
+                            <form onSubmit={handleApplyToRent} className="form">
+                                {applyError && <div className="alert alert-error">{applyError}</div>}
+                                {applySuccess && (
+                                    <div className="alert alert-success">
+                                        {applySuccess}{" "}
+                                        <Link to="/properties?tab=applications" style={{ fontWeight: 600 }}>
+                                            View My Applications
+                                        </Link>
+                                    </div>
+                                )}
 
-                            <label>
-                                Viewing Date
-                                <input
-                                    type="date"
-                                    min={todayStr}
-                                    required
-                                    value={viewingDate}
-                                    onChange={(e) => setViewingDate(e.target.value)}
-                                />
-                            </label>
+                                {!detectedUserName && (
+                                    <label>
+                                        Your UserName
+                                        <input
+                                            type="text"
+                                            required
+                                            placeholder="Enter your exact UserName"
+                                            value={userName}
+                                            onChange={(e) => setUserName(e.target.value)}
+                                        />
+                                    </label>
+                                )}
 
-                            <label>
-                                Preferred Time
-                                <input
-                                    type="time"
-                                    required
-                                    value={viewingTime}
-                                    onChange={(e) => setViewingTime(e.target.value)}
-                                />
-                            </label>
+                                <label>
+                                    Preferred Move-In Date
+                                    <input
+                                        type="date"
+                                        min={todayStr}
+                                        value={moveInDate}
+                                        onChange={(e) => setMoveInDate(e.target.value)}
+                                    />
+                                </label>
 
-                            <label>
-                                Notes (Optional)
-                                <textarea
-                                    rows={3}
-                                    maxLength={500}
-                                    placeholder="Any questions or timing preferences..."
-                                    value={feedbackNotes}
-                                    onChange={(e) => setFeedbackNotes(e.target.value)}
-                                />
-                            </label>
+                                <label>
+                                    Proposed Monthly Rent (EGP)
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        max={MAX_MONEY}
+                                        step="0.01"
+                                        required
+                                        value={monthlyRent}
+                                        onChange={(e) => setMonthlyRent(e.target.value)}
+                                    />
+                                </label>
 
-                            <button type="submit" className="btn btn-primary full-width" disabled={booking}>
-                                {booking ? "Scheduling..." : "Confirm Viewing Appointment"}
-                            </button>
-                        </form>
-                    )}
+                                <button type="submit" className="btn btn-primary full-width" disabled={applying}>
+                                    {applying ? "Submitting..." : "Submit Rental Application"}
+                                </button>
+                            </form>
+                        )}
+                    </div>
+
+                    <div className="card">
+                        <h3>Schedule a Property Viewing</h3>
+                        <p className="subtitle">Book an appointment to inspect this unit in person</p>
+
+                        {!isAuthenticated ? (
+                            <div>
+                                <p className="subtitle" style={{ marginBottom: "1rem" }}>
+                                    Please log in as a <strong>Tenant</strong> to schedule a viewing.
+                                </p>
+                                <Link to="/login" className="btn btn-primary full-width" style={{ display: "block", textAlign: "center" }}>
+                                    Go to Login
+                                </Link>
+                            </div>
+                        ) : user?.role !== "Tenant" ? (
+                            <div className="alert" style={infoBoxStyle}>
+                                Logged in as <strong>{user?.role}</strong>. Only Tenants can schedule property viewings.
+                            </div>
+                        ) : property.status !== "Available" ? (
+                            <div className="alert alert-error" style={{ marginBottom: 0 }}>
+                                This property is currently <strong>{property.status}</strong> and cannot be booked for viewing.
+                            </div>
+                        ) : (
+                            <form onSubmit={handleBookViewing} className="form">
+                                {bookingError && <div className="alert alert-error">{bookingError}</div>}
+                                {bookingSuccess && (
+                                    <div className="alert alert-success">
+                                        {bookingSuccess}{" "}
+                                        <Link to="/properties?tab=viewings" style={{ fontWeight: 600 }}>
+                                            View My Appointments
+                                        </Link>
+                                    </div>
+                                )}
+
+                                <label>
+                                    Viewing Date
+                                    <input
+                                        type="date"
+                                        min={todayStr}
+                                        required
+                                        value={viewingDate}
+                                        onChange={(e) => setViewingDate(e.target.value)}
+                                    />
+                                </label>
+
+                                <label>
+                                    Preferred Time
+                                    <input
+                                        type="time"
+                                        required
+                                        value={viewingTime}
+                                        onChange={(e) => setViewingTime(e.target.value)}
+                                    />
+                                </label>
+
+                                <label>
+                                    Notes (Optional)
+                                    <textarea
+                                        rows={3}
+                                        maxLength={500}
+                                        placeholder="Any questions or timing preferences..."
+                                        value={feedbackNotes}
+                                        onChange={(e) => setFeedbackNotes(e.target.value)}
+                                    />
+                                </label>
+
+                                <button type="submit" className="btn btn-outline full-width" disabled={booking}>
+                                    {booking ? "Scheduling..." : "Confirm Viewing Appointment"}
+                                </button>
+                            </form>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>

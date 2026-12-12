@@ -90,12 +90,24 @@ export const AdminPropertiesPage: React.FC = () => {
         if (activeTab === "viewings") fetchViewings();
     }, [activeTab, viewingFilter]);
 
-    const handleStatusChange = async (id: number, status: PropertyStatus) => {
+    const handleStatusChange = async (
+        id: number,
+        status: PropertyStatus,
+        customAction?: string
+    ) => {
         setError("");
         setSuccess("");
         try {
-            await propertiesApi.updateStatus(id, status);
-            setSuccess(`Property #${id} status updated to "${status}".`);
+            const updated = await propertiesApi.updateStatus(id, status);
+            if (status === "Available" && updated.status === "Rented") {
+                setSuccess(
+                    `Property #${id} reactivated as "Rented" because it has an active lease.`
+                );
+            } else if (customAction) {
+                setSuccess(`Property #${id} ${customAction}.`);
+            } else {
+                setSuccess(`Property #${id} status updated to "${updated.status}".`);
+            }
             fetchProperties();
         } catch (err: any) {
             setError(err?.response?.data?.message || "Failed to update property status.");
@@ -242,36 +254,51 @@ export const AdminPropertiesPage: React.FC = () => {
                                             </td>
                                             <td>
                                                 <div className="action-row">
-                                                    {p.status === "Pending Approval" && (
-                                                        <button
-                                                            className="btn btn-success btn-sm"
-                                                            onClick={() => handleStatusChange(p.propertyId, "Available")}
-                                                        >
-                                                            Approve
-                                                        </button>
+                                                    {p.status === "Pending Approval" ? (
+                                                        <>
+                                                            <button
+                                                                className="btn btn-success btn-sm"
+                                                                onClick={() =>
+                                                                    handleStatusChange(p.propertyId, "Available", "approved")
+                                                                }
+                                                            >
+                                                                Approve
+                                                            </button>
+                                                            <button
+                                                                className="btn btn-danger btn-sm"
+                                                                onClick={() =>
+                                                                    handleStatusChange(p.propertyId, "Inactive", "rejected")
+                                                                }
+                                                            >
+                                                                Reject
+                                                            </button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            {p.status !== "Inactive" && (
+                                                                <button
+                                                                    className="btn btn-outline btn-sm"
+                                                                    onClick={() => handleStatusChange(p.propertyId, "Inactive")}
+                                                                >
+                                                                    Deactivate
+                                                                </button>
+                                                            )}
+                                                            {p.status === "Inactive" && (
+                                                                <button
+                                                                    className="btn btn-primary btn-sm"
+                                                                    onClick={() => handleStatusChange(p.propertyId, "Available")}
+                                                                >
+                                                                    Activate
+                                                                </button>
+                                                            )}
+                                                            <button
+                                                                className="btn btn-danger btn-sm"
+                                                                onClick={() => handleDeleteProperty(p.propertyId)}
+                                                            >
+                                                                Delete
+                                                            </button>
+                                                        </>
                                                     )}
-                                                    {p.status !== "Inactive" && (
-                                                        <button
-                                                            className="btn btn-outline btn-sm"
-                                                            onClick={() => handleStatusChange(p.propertyId, "Inactive")}
-                                                        >
-                                                            Deactivate
-                                                        </button>
-                                                    )}
-                                                    {p.status === "Inactive" && (
-                                                        <button
-                                                            className="btn btn-primary btn-sm"
-                                                            onClick={() => handleStatusChange(p.propertyId, "Available")}
-                                                        >
-                                                            Activate
-                                                        </button>
-                                                    )}
-                                                    <button
-                                                        className="btn btn-danger btn-sm"
-                                                        onClick={() => handleDeleteProperty(p.propertyId)}
-                                                    >
-                                                        Delete
-                                                    </button>
                                                 </div>
                                             </td>
                                         </tr>

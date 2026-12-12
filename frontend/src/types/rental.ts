@@ -22,6 +22,7 @@ export interface RentalApplicationItem {
   moveInDate?: string | null;
   monthlyRent?: number | null;
   status: string;
+  notes?: string | null;
   leaseId?: number | null;
 }
 
@@ -30,6 +31,7 @@ export interface CreateApplicationPayload {
   propertyId: number;
   moveInDate?: string | null;
   monthlyRent?: number | null;
+  notes?: string | null;
 }
 
 export interface DecideApplicationPayload {
@@ -39,6 +41,7 @@ export interface DecideApplicationPayload {
   endDate?: string | null;
   securityDeposit?: number | null;
   termsAndConditions?: string | null;
+  notes?: string | null;
 }
 
 export interface LeaseSummary {
