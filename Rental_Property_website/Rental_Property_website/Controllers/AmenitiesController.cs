@@ -1,10 +1,10 @@
 ﻿using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Rental_Property_website.Data;
 using Rental_Property_website.DTOs;
 using Rental_Property_website.Models;
+
 namespace Rental_Property_website.Controllers
 {
     [Route("api/[controller]")]
@@ -42,6 +42,9 @@ namespace Rental_Property_website.Controllers
         public async Task<ActionResult<AmenityDto>> Create([FromBody] CreateAmenityDto dto)
         {
             var name = dto.Name.Trim();
+            if (string.IsNullOrWhiteSpace(name))
+                return BadRequest(new { message = "Amenity name is required." });
+
             var exists = await _context.Amenities.AnyAsync(a => a.Name.ToLower() == name.ToLower());
             if (exists)
                 return Conflict(new { message = "An amenity with this name already exists." });
@@ -53,7 +56,15 @@ namespace Rental_Property_website.Controllers
             };
 
             _context.Amenities.Add(amenity);
-            await _context.SaveChangesAsync();
+
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { message = "An amenity with this name already exists." });
+            }
 
             return CreatedAtAction(nameof(GetAll), new { id = amenity.AmenityId }, new AmenityDto
             {
@@ -73,6 +84,9 @@ namespace Rental_Property_website.Controllers
                 return NotFound(new { message = "Amenity not found." });
 
             var name = dto.Name.Trim();
+            if (string.IsNullOrWhiteSpace(name))
+                return BadRequest(new { message = "Amenity name is required." });
+
             var exists = await _context.Amenities
                 .AnyAsync(a => a.AmenityId != id && a.Name.ToLower() == name.ToLower());
             if (exists)
@@ -81,7 +95,14 @@ namespace Rental_Property_website.Controllers
             amenity.Name = name;
             amenity.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { message = "An amenity with this name already exists." });
+            }
 
             return Ok(new AmenityDto
             {

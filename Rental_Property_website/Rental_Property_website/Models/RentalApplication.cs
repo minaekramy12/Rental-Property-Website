@@ -19,6 +19,8 @@ public partial class RentalApplication
 
     public string Status { get; set; } = null!;
 
+    public string? Notes { get; set; } = null!;
+
     public virtual LeaseContract? LeaseContract { get; set; }
 
     public virtual RentalProperty Property { get; set; } = null!;

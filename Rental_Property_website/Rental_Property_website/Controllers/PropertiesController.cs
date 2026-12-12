@@ -1,10 +1,12 @@
-﻿using System.Security.Claims;
+﻿using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Rental_Property_website.Data;
 using Rental_Property_website.DTOs;
 using Rental_Property_website.Models;
+using Rental_Property_website.Services;
 
 namespace Rental_Property_website.Controllers
 {
@@ -85,12 +87,14 @@ namespace Rental_Property_website.Controllers
         [AllowAnonymous]
         public async Task<ActionResult<List<PropertyResponseDto>>> GetAvailable(
             [FromQuery] string? district,
-            [FromQuery] decimal? minPrice,
-            [FromQuery] decimal? maxPrice,
-            [FromQuery] int? minRooms,
-            [FromQuery] int? amenityId,
+            [FromQuery, Range(0, 100000000, ErrorMessage = "Minimum price must be between 0 and 100,000,000.")] decimal? minPrice,
+            [FromQuery, Range(0, 100000000, ErrorMessage = "Maximum price must be between 0 and 100,000,000.")] decimal? maxPrice,
+            [FromQuery, Range(1, 50, ErrorMessage = "Minimum rooms must be between 1 and 50.")] int? minRooms,
+            [FromQuery, Range(1, int.MaxValue, ErrorMessage = "Invalid amenity ID.")] int? amenityId,
             [FromQuery] string? search)
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var query = _context.RentalProperties
                 .Include(p => p.Landlord).ThenInclude(l => l.User)
                 .Include(p => p.Amenities)
@@ -138,6 +142,8 @@ namespace Rental_Property_website.Controllers
             [FromQuery] string? status,
             [FromQuery] string? search)
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var query = _context.RentalProperties
                 .Include(p => p.Landlord).ThenInclude(l => l.User)
                 .Include(p => p.Amenities)
@@ -172,6 +178,8 @@ namespace Rental_Property_website.Controllers
         [Authorize(Roles = "Landlord")]
         public async Task<ActionResult<List<PropertyResponseDto>>> GetMyProperties()
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var landlordId = GetCurrentUserId();
 
             var properties = await _context.RentalProperties
@@ -193,6 +201,8 @@ namespace Rental_Property_website.Controllers
         [AllowAnonymous]
         public async Task<ActionResult<PropertyResponseDto>> GetById(int id)
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var property = await _context.RentalProperties
                 .Include(p => p.Landlord).ThenInclude(l => l.User)
                 .Include(p => p.Amenities)
@@ -260,6 +270,8 @@ namespace Rental_Property_website.Controllers
         [Authorize(Roles = "Landlord")]
         public async Task<ActionResult<PropertyResponseDto>> Update(int id, [FromBody] UpdatePropertyDto dto)
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var landlordId = GetCurrentUserId();
 
             var property = await _context.RentalProperties
@@ -273,26 +285,114 @@ namespace Rental_Property_website.Controllers
             if (property.LandlordId != landlordId)
                 return StatusCode(403, new { message = "You can only edit your own properties." });
 
-            property.Address = dto.Address.Trim();
-            property.District = dto.District.Trim();
-            property.RoomsCount = dto.RoomsCount;
-            property.BathroomsCount = dto.BathroomsCount;
-            property.Size = dto.Size;
-            property.Price = dto.Price;
-            property.MaxOccupants = dto.MaxOccupants;
-            property.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
+            var activeLease = await _context.LeaseContracts
+                .Include(l => l.LeaseOccupants)
+                .FirstOrDefaultAsync(l => l.Application.PropertyId == id && l.Status == "Active");
 
-            // منع المالك من تجاوز موافقة الأدمن أو تغيير شقة مؤجرة
-            if (!string.IsNullOrWhiteSpace(dto.Status) &&
-                property.Status != "Pending Approval" &&
-                property.Status != "Rented")
+            var hasActiveLease = activeLease != null;
+            var isRentedOrLeased = property.Status == "Rented" || hasActiveLease;
+
+            var newAddress = dto.Address.Trim();
+            var newDistrict = dto.District.Trim();
+
+            if (isRentedOrLeased)
+            {
+                var coreSpecChanged =
+                    !string.Equals(property.Address, newAddress, StringComparison.Ordinal) ||
+                    !string.Equals(property.District, newDistrict, StringComparison.Ordinal) ||
+                    property.RoomsCount != dto.RoomsCount ||
+                    property.BathroomsCount != dto.BathroomsCount ||
+                    property.Size != dto.Size ||
+                    property.Price != dto.Price;
+
+                if (coreSpecChanged)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Cannot modify core property specs (address, district, rooms, bathrooms, size, or price) while the property is rented or has an active lease."
+                    });
+                }
+
+                if (!property.MaxOccupants.HasValue && dto.MaxOccupants.HasValue)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Cannot add a Max Occupants limit while the property is rented or has an active lease."
+                    });
+                }
+
+                if (property.MaxOccupants.HasValue &&
+                    dto.MaxOccupants.HasValue &&
+                    dto.MaxOccupants.Value < property.MaxOccupants.Value)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Cannot lower Max Occupants below {property.MaxOccupants.Value} while the property is rented or has an active lease."
+                    });
+                }
+
+                var currentOccupantsCount = activeLease?.LeaseOccupants.Count ?? 0;
+                if (dto.MaxOccupants.HasValue && dto.MaxOccupants.Value < currentOccupantsCount)
+                {
+                    return BadRequest(new
+                    {
+                        message = $"Max Occupants cannot be lower than the {currentOccupantsCount} currently registered lease occupant(s)."
+                    });
+                }
+            }
+
+            // منع المالك من تجاوز موافقة أو رفض/تعطيل الأدمن أو تغيير شقة مؤجرة
+            if (!string.IsNullOrWhiteSpace(dto.Status))
             {
                 var requested = dto.Status.Trim();
-                if (!LandlordAllowedStatuses.Contains(requested))
-                    return BadRequest(new { message = "Landlord can only set status to: Available, Under Maintenance, or Inactive." });
 
-                property.Status = requested;
+                if (!requested.Equals(property.Status, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Status == "Pending Approval")
+                        return BadRequest(new { message = "Cannot change status while this property is pending Admin approval." });
+
+                    if (property.Status == "Rented")
+                        return BadRequest(new { message = "Cannot change status while this property is rented." });
+
+                    if (property.Status == "Inactive")
+                    {
+                        if (hasActiveLease)
+                            return BadRequest(new { message = "Cannot change status while this property has an active lease. Contact an Admin." });
+
+                        if (!requested.Equals("Pending Approval", StringComparison.OrdinalIgnoreCase))
+                            return BadRequest(new { message = "Inactive or rejected properties cannot be set to Available directly. Resubmit for Admin approval instead." });
+
+                        property.Status = "Pending Approval";
+                        property.AdminId = null;
+                    }
+                    else
+                    {
+                        var normalizedRequested = LandlordAllowedStatuses
+                            .FirstOrDefault(s => s.Equals(requested, StringComparison.OrdinalIgnoreCase));
+
+                        if (normalizedRequested == null)
+                            return BadRequest(new { message = "Landlord can only set status to: Available, Under Maintenance, or Inactive." });
+
+                        if (normalizedRequested == "Available" && hasActiveLease)
+                            return BadRequest(new { message = "Cannot set status to 'Available' while this property has an active lease." });
+
+                        property.Status = normalizedRequested;
+                    }
+                }
             }
+
+            if (!isRentedOrLeased)
+            {
+                property.Address = newAddress;
+                property.District = newDistrict;
+                property.RoomsCount = dto.RoomsCount;
+                property.BathroomsCount = dto.BathroomsCount;
+                property.Size = dto.Size;
+                property.Price = dto.Price;
+            }
+
+            property.MaxOccupants = dto.MaxOccupants;
+            property.Description = string.IsNullOrWhiteSpace(dto.Description) ? null : dto.Description.Trim();
 
             // تحديث جدول Property_Amenity
             property.Amenities.Clear();
@@ -320,6 +420,8 @@ namespace Rental_Property_website.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult<PropertyResponseDto>> UpdateStatus(int id, [FromBody] UpdatePropertyStatusDto dto)
         {
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
+
             var normalizedStatus = ValidStatuses
                 .FirstOrDefault(s => s.Equals(dto.Status.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -336,6 +438,21 @@ namespace Rental_Property_website.Controllers
 
             if (property == null)
                 return NotFound(new { message = "Property not found." });
+
+            var hasActiveLease = await _context.LeaseContracts
+                .AnyAsync(l => l.Application.PropertyId == id && l.Status == "Active");
+
+            if (normalizedStatus == "Available" && hasActiveLease)
+            {
+                normalizedStatus = "Rented";
+            }
+            else if (normalizedStatus == "Rented" && !hasActiveLease)
+            {
+                return BadRequest(new
+                {
+                    message = "Cannot set status to 'Rented' because this property has no active lease."
+                });
+            }
 
             property.Status = normalizedStatus;
             property.AdminId = GetCurrentUserId();

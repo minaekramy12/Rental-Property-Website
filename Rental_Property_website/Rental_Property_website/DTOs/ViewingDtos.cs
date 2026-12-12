@@ -1,16 +1,18 @@
 ﻿using System.ComponentModel.DataAnnotations;
+
 namespace Rental_Property_website.DTOs
 {
     public class CreateViewingDto
     {
         [Required]
+        [Range(1, int.MaxValue, ErrorMessage = "Invalid property ID.")]
         public int PropertyId { get; set; }
 
         [Required]
         public DateOnly ViewingDate { get; set; }
 
         // يقبل "14:30" أو "14:30:00"
-        [Required]
+        [Required, MaxLength(20)]
         public string ViewingTime { get; set; } = string.Empty;
 
         [MaxLength(500)]
@@ -19,7 +21,7 @@ namespace Rental_Property_website.DTOs
 
     public class UpdateViewingStatusDto
     {
-        [Required]
+        [Required, MaxLength(30)]
         public string Status { get; set; } = string.Empty;
 
         [MaxLength(500)]

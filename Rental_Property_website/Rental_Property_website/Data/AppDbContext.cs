@@ -517,6 +517,7 @@ public partial class AppDbContext : DbContext
                 .HasColumnType("decimal(12, 2)")
                 .HasColumnName("Monthly_Rent");
             entity.Property(e => e.MoveInDate).HasColumnName("Move_In_Date");
+            entity.Property(e => e.Notes).HasMaxLength(500);
             entity.Property(e => e.PropertyId).HasColumnName("Property_ID");
             entity.Property(e => e.Status)
                 .HasMaxLength(30)

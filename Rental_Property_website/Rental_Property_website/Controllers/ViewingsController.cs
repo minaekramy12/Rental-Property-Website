@@ -1,11 +1,11 @@
 ﻿using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Rental_Property_website.Data;
 using Rental_Property_website.DTOs;
 using Rental_Property_website.Models;
+using Rental_Property_website.Services;
 
 namespace Rental_Property_website.Controllers
 {
@@ -62,19 +62,23 @@ namespace Rental_Property_website.Controllers
             };
         }
 
-        
         [HttpPost]
         [Authorize(Roles = "Tenant")]
         public async Task<ActionResult<ViewingResponseDto>> Schedule([FromBody] CreateViewingDto dto)
         {
             var tenantId = GetCurrentUserId();
 
-            if (!TimeOnly.TryParse(dto.ViewingTime, out var parsedTime))
+            if (!await _context.Tenants.AnyAsync(t => t.UserId == tenantId))
+                return StatusCode(403, new { message = "Only tenants can schedule property viewings." });
+
+            if (!TimeOnly.TryParse(dto.ViewingTime.Trim(), out var parsedTime))
                 return BadRequest(new { message = "Invalid viewingTime format. Use HH:mm (e.g. 14:30)." });
 
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var today = DateOnly.FromDateTime(DateTime.Today);
             if (dto.ViewingDate < today)
                 return BadRequest(new { message = "Viewing date cannot be in the past." });
+
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
 
             var property = await _context.RentalProperties
                 .FirstOrDefaultAsync(p => p.PropertyId == dto.PropertyId);
@@ -82,32 +86,61 @@ namespace Rental_Property_website.Controllers
             if (property == null)
                 return NotFound(new { message = "Property not found." });
 
+            if (property.LandlordId == tenantId)
+                return BadRequest(new { message = "You cannot schedule a viewing for your own property." });
+
             if (property.Status != "Available")
                 return BadRequest(new { message = "You can only schedule viewings for available properties." });
 
-            
-            var alreadyBooked = await _context.PropertyViewings.AnyAsync(v =>
-                v.TenantId == tenantId &&
-                v.PropertyId == dto.PropertyId &&
-                v.ViewingDate == dto.ViewingDate);
+            var cleanedNotes = string.IsNullOrWhiteSpace(dto.FeedbackNotes) ? null : dto.FeedbackNotes.Trim();
 
-            if (alreadyBooked)
-                return Conflict(new { message = "You already have a viewing scheduled for this property on this date." });
+            var existingViewing = await _context.PropertyViewings
+                .FirstOrDefaultAsync(v =>
+                    v.TenantId == tenantId &&
+                    v.PropertyId == dto.PropertyId &&
+                    v.ViewingDate == dto.ViewingDate);
 
-            var viewing = new PropertyViewing
+            if (existingViewing != null)
             {
-                TenantId = tenantId,
-                PropertyId = dto.PropertyId,
-                ViewingDate = dto.ViewingDate,
-                ViewingTime = parsedTime,
-                Status = "Scheduled",
-                FeedbackNotes = string.IsNullOrWhiteSpace(dto.FeedbackNotes) ? null : dto.FeedbackNotes.Trim()
-            };
+                if (existingViewing.Status == "Cancelled")
+                {
+                    existingViewing.ViewingTime = parsedTime;
+                    existingViewing.Status = "Scheduled";
+                    existingViewing.FeedbackNotes = cleanedNotes;
+                }
+                else
+                {
+                    return Conflict(new
+                    {
+                        message = $"You already have a viewing record for this property on {dto.ViewingDate:yyyy-MM-dd} (Status: {existingViewing.Status})."
+                    });
+                }
+            }
+            else
+            {
+                var viewing = new PropertyViewing
+                {
+                    TenantId = tenantId,
+                    PropertyId = dto.PropertyId,
+                    ViewingDate = dto.ViewingDate,
+                    ViewingTime = parsedTime,
+                    Status = "Scheduled",
+                    FeedbackNotes = cleanedNotes
+                };
 
-            _context.PropertyViewings.Add(viewing);
-            await _context.SaveChangesAsync();
+                _context.PropertyViewings.Add(viewing);
+            }
 
-            var created = await _context.PropertyViewings
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new { message = "A viewing for this property on this date already exists." });
+            }
+
+            var saved = await _context.PropertyViewings
                 .Include(v => v.Tenant).ThenInclude(t => t.User)
                 .Include(v => v.Property).ThenInclude(p => p.Landlord).ThenInclude(l => l.User)
                 .FirstAsync(v =>
@@ -115,10 +148,9 @@ namespace Rental_Property_website.Controllers
                     v.PropertyId == dto.PropertyId &&
                     v.ViewingDate == dto.ViewingDate);
 
-            return Ok(MapToDto(created));
+            return Ok(MapToDto(saved));
         }
 
-        
         [HttpGet("my")]
         [Authorize(Roles = "Tenant")]
         public async Task<ActionResult<List<ViewingResponseDto>>> GetMyViewings()
@@ -136,7 +168,6 @@ namespace Rental_Property_website.Controllers
             return Ok(viewings.Select(MapToDto).ToList());
         }
 
-        
         [HttpGet("landlord")]
         [Authorize(Roles = "Landlord")]
         public async Task<ActionResult<List<ViewingResponseDto>>> GetLandlordViewings([FromQuery] string? status)
@@ -162,7 +193,6 @@ namespace Rental_Property_website.Controllers
             return Ok(viewings.Select(MapToDto).ToList());
         }
 
-        
         [HttpGet("all")]
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult<List<ViewingResponseDto>>> GetAllViewings([FromQuery] string? status)
@@ -186,7 +216,6 @@ namespace Rental_Property_website.Controllers
             return Ok(viewings.Select(MapToDto).ToList());
         }
 
-        
         [HttpPut("{propertyId:int}/{tenantId:int}/{viewingDate}")]
         public async Task<ActionResult<ViewingResponseDto>> UpdateStatus(
             int propertyId,
@@ -199,6 +228,8 @@ namespace Rental_Property_website.Controllers
 
             if (normalizedStatus == null)
                 return BadRequest(new { message = "Invalid status. Allowed: Scheduled, Completed, Cancelled, No-Show." });
+
+            await LeaseLifecycleHelper.SyncExpiredLeasesAsync(_context);
 
             var viewing = await _context.PropertyViewings
                 .Include(v => v.Tenant).ThenInclude(t => t.User)
@@ -233,6 +264,16 @@ namespace Rental_Property_website.Controllers
             else if (role != "Admin")
             {
                 return Forbid();
+            }
+
+            if (normalizedStatus == "Scheduled" &&
+                viewing.Status != "Scheduled" &&
+                viewing.Property.Status != "Available")
+            {
+                return BadRequest(new
+                {
+                    message = $"Cannot reschedule viewing because this property is currently \"{viewing.Property.Status}\"."
+                });
             }
 
             viewing.Status = normalizedStatus;
