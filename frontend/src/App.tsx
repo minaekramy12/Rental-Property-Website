@@ -15,6 +15,9 @@ import { TenantViewingsPage } from "./pages/TenantViewingsPage";
 import { AdminPropertiesPage } from "./pages/AdminPropertiesPage";
 
 import { LeasesPage } from "./pages/LeasesPage";
+import { BillingInvoicesPage } from "./pages/BillingInvoicesPage";
+import { PayRentPage } from "./pages/PayRentPage";
+import { PaymentHistoryPage } from "./pages/PaymentHistoryPage";
 
 import "./styles.css";
 
@@ -79,6 +82,38 @@ export default function App() {
               element={
                 <ProtectedRoute allowedRoles={["Tenant", "Landlord", "Admin"]}>
                   <LeasesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/billing"
+              element={
+                <ProtectedRoute allowedRoles={["Tenant", "Admin"]}>
+                  <BillingInvoicesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/billing/pay"
+              element={
+                <ProtectedRoute allowedRoles={["Tenant", "Admin"]}>
+                  <PayRentPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/billing/pay/:invoiceId"
+              element={
+                <ProtectedRoute allowedRoles={["Tenant", "Admin"]}>
+                  <PayRentPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/billing/history"
+              element={
+                <ProtectedRoute allowedRoles={["Tenant", "Admin"]}>
+                  <PaymentHistoryPage />
                 </ProtectedRoute>
               }
             />

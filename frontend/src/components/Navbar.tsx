@@ -60,7 +60,18 @@ export const Navbar: React.FC = () => {
                 </NavLink>
               )}
 
-              {(user.role === "Tenant" || user.role === "Landlord") && (
+              {user.role === "Tenant" && (
+                <>
+                  <NavLink to="/leases" className={navLinkClass} onClick={closeMenu}>
+                    Leases
+                  </NavLink>
+                  <NavLink to="/billing" className={navLinkClass} onClick={closeMenu}>
+                    Billing
+                  </NavLink>
+                </>
+              )}
+
+              {user.role === "Landlord" && (
                 <NavLink to="/leases" className={navLinkClass} onClick={closeMenu}>
                   Leases
                 </NavLink>
@@ -73,6 +84,9 @@ export const Navbar: React.FC = () => {
                   </NavLink>
                   <NavLink to="/leases" className={navLinkClass} onClick={closeMenu}>
                     Manage Leases
+                  </NavLink>
+                  <NavLink to="/billing" className={navLinkClass} onClick={closeMenu}>
+                    Billing
                   </NavLink>
                   <NavLink to="/admin/users" className={navLinkClass} onClick={closeMenu}>
                     Manage Users

@@ -320,6 +320,15 @@ namespace Rental_Property_website.Controllers
             };
 
             _context.LeaseContracts.Add(lease);
+
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var monthlyRent = application.MonthlyRent ?? application.Property.Price;
+            var initialInvoices = BillingLifecycleHelper.BuildInitialInvoicesForLease(lease, monthlyRent, today);
+            if (initialInvoices.Count > 0)
+            {
+                _context.Invoices.AddRange(initialInvoices);
+            }
+
             await _context.SaveChangesAsync();
 
             return Ok(new
@@ -329,6 +338,7 @@ namespace Rental_Property_website.Controllers
                 ApplicationStatus = application.Status,
                 application.Notes,
                 CancelledViewingsCount = scheduledViewings.Count,
+                GeneratedInvoicesCount = initialInvoices.Count,
                 Lease = new
                 {
                     lease.LeaseId,
